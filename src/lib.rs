@@ -198,6 +198,11 @@ impl<W: Write> Encoder<W> {
         Ok(spare)
     }
 
+    /// What the MP4's samples are written to: to take what is there so far, say, where it is a `Vec`.
+    pub fn writer_mut(&mut self) -> &mut W {
+        self.muxer.as_mut().expect("muxing till finished").writer_mut()
+    }
+
     /// The chapters, where they are known only once the frames are: in place of [`Info::chapters`].
     pub fn set_chapters(&mut self, chapters: Vec<Chapter>) {
         let chapters = placed(chapters, self.assembler.video());

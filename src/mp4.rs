@@ -148,6 +148,10 @@ impl<W: Write> Muxer<W> {
         Muxer { to, name, titles, chapters, tracks: None, shown: Vec::new(), began: false, early: Vec::new(), pending: Vec::new(), index: Vec::new(), written: 0 }
     }
 
+    pub fn writer_mut(&mut self) -> &mut W {
+        &mut self.to
+    }
+
     /// The chapters, in place of the ones it was made with.
     pub fn set_chapters(&mut self, chapters: Vec<Chapter>) {
         self.chapters = chapters;

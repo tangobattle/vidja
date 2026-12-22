@@ -124,15 +124,19 @@ fn the_mp4_plays_as_given() {
     let dir = std::env::temp_dir().join(format!("vidja-plays-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("made.mp4"), &given.file).unwrap();
-    let entries = "stream=codec_name,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,r_frame_rate,has_b_frames,nb_read_frames,start_time";
+    let entries = "stream=codec_name,width,height,pix_fmt,color_range,color_space,color_primaries,color_transfer,r_frame_rate,nb_read_frames,start_time";
     let probed = run(&dir, "ffprobe", &["-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", entries, "-of", "default=nw=1", "made.mp4"]);
     let probed = String::from_utf8(probed).unwrap();
     for want in [
         "codec_name=h264", "width=480", "height=320", "pix_fmt=yuv420p", "color_range=tv", "color_space=bt709", "color_primaries=bt709",
-        "color_transfer=bt709", "r_frame_rate=262144/4389", "has_b_frames=0", "nb_read_frames=150", "start_time=0.000000",
+        "color_transfer=bt709", "r_frame_rate=262144/4389", "nb_read_frames=150", "start_time=0.000000",
     ] {
         assert!(probed.lines().any(|line| line == want), "no {want} in:\n{probed}");
     }
+    // (Of the frames themselves: a stream's `has_b_frames` is a guess where its header doesn't say, as Windows' don't.)
+    let types = run(&dir, "ffprobe", &["-v", "error", "-select_streams", "v", "-show_entries", "frame=pict_type", "-of", "csv=p=0", "made.mp4"]);
+    let types = String::from_utf8(types).unwrap();
+    assert!(types.contains('P') && !types.contains('B'), "the frames' types: {types}");
     let quiet = ["-v", "error", "-nostdin", "-i", "made.mp4"];
     let decoded = run(&dir, "ffmpeg", &[&quiet[..], &["-map", "0:v", "-f", "rawvideo", "-pix_fmt", "nv12", "-fps_mode", "passthrough", "-"]].concat());
     assert_eq!(decoded.len(), given.pictures.len());
