@@ -158,6 +158,19 @@ fn the_mp4_plays_as_given() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Pictures as large as a host asks for: two consoles' at ten times the frame.
+#[test]
+fn large_pictures_are_taken() {
+    for (width, height) in [(4800, 1600), (5120, 3840)] {
+        let settings = Settings { video: Video { width, height, ..VIDEO }, audio: None, info: Info::default(), ffmpeg: None };
+        let mut encoder = Encoder::start(settings, Vec::new()).unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+        for _ in 0..3 {
+            encoder.frame(vec![128; (width * height * 3 / 2) as usize], &[]).unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+        }
+        encoder.finish().unwrap_or_else(|e| panic!("{width}x{height}: {e}"));
+    }
+}
+
 /// What no platform's codecs take is refused before they start.
 #[test]
 fn what_cant_be_made_is_refused() {

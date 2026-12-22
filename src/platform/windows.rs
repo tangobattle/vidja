@@ -346,7 +346,16 @@ fn start_picture(video: &Video, bitrate: u32) -> Result<(Mft, Option<Vec<u8>>), 
     let output_info = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
     let transform = activate(MFT_CATEGORY_VIDEO_ENCODER, None, Some(&output_info), "H.264 encoder")?;
     let (frame, timescale) = video.frame_time;
-    // Output type first (required by Microsoft's H.264 MFT): High, else Main, else Baseline.
+    // No B-frames (presentation order == decode order), key frame every `KEY_FRAMES`: said before the output type,
+    // after which the encoder takes them and goes on as it was.
+    let api: ICodecAPI = transform.cast().map_err(|e| Error::Encoder(format!("H.264 encoder settings: {e}")))?;
+    for (key, value, what) in
+        [(&CODECAPI_AVEncMPVDefaultBPictureCount, 0, "B-frames"), (&CODECAPI_AVEncMPVGOPSize, codecs::KEY_FRAMES, "key frames")]
+    {
+        // SAFETY: both GUIDs take a `VT_UI4` `VARIANT`.
+        unsafe { api.SetValue(key, &variant_u32(value)) }.map_err(|e| Error::Encoder(format!("H.264 {what}: {e}")))?;
+    }
+    // Then the output type (required by Microsoft's H.264 MFT): High, else Main, else Baseline.
     let mut configured = None;
     for profile in [eAVEncH264VProfile_High, eAVEncH264VProfile_Main, eAVEncH264VProfile_Base] {
         // SAFETY: configuring a newly created `IMFMediaType` with standard Media Foundation attributes.
@@ -395,16 +404,6 @@ fn start_picture(video: &Video, bitrate: u32) -> Result<(Mft, Option<Vec<u8>>), 
             transform.SetInputType(0, &ty, 0)
         };
         set().map_err(|e| Error::Encoder(format!("Media Foundation H.264 input type: {e}")))?;
-    }
-    // No B-frames (presentation order == decode order), key frame every `KEY_FRAMES`.
-    if let Ok(api) = transform.cast::<ICodecAPI>() {
-        let zero = variant_u32(0);
-        let gop = variant_u32(codecs::KEY_FRAMES);
-        // SAFETY: both GUIDs take a `VT_UI4` `VARIANT`.
-        unsafe {
-            let _ = api.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &zero);
-            let _ = api.SetValue(&CODECAPI_AVEncMPVGOPSize, &gop);
-        }
     }
     // SAFETY: querying the negotiated output type for any out-of-band SPS/PPS sequence header.
     let sets = unsafe { transform.GetOutputCurrentType(0).ok().and_then(|ty| get_blob(&ty, &MF_MT_MPEG_SEQUENCE_HEADER)) };
