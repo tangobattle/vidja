@@ -15,7 +15,6 @@ mp4-atom = "0.16"
 # (The browser's `performance.now()`: std's time panics there.)
 web-time = "1"
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 # WebCodecs (web-sys's unstable APIs: .cargo/config.toml).
 web-sys = { version = "0.3", features = [
@@ -47,6 +46,9 @@ web-sys = { version = "0.3", features = [
     "VideoMatrixCoefficients",
     "VideoPixelFormat",
     "VideoTransferCharacteristics",
+    "MessageChannel",
+    "MessagePort",
+    "Window",
     "WorkerGlobalScope",
 ] }
 

@@ -41,6 +41,20 @@ const MOST_BITRATE: f64 = 40e6;
 /// Each sound track's bits a second.
 pub(crate) const SOUND_BITRATE: u32 = 192_000;
 
+/// The H.264 level a picture of `video` needs, times ten: the least whose frames may be as large and as many a second
+/// (the standard's Table A-1), from 4.2 on.
+#[cfg_attr(not(web), allow(dead_code))]
+pub(crate) fn level(video: &Video) -> u8 {
+    let (frame, timescale) = video.frame_time;
+    let blocks = video.width.div_ceil(16) as u64 * video.height.div_ceil(16) as u64;
+    let a_second = (blocks * timescale as u64).div_ceil(frame as u64);
+    // (Its macroblocks a second, and a frame.)
+    [(42, 522_240, 8_704), (50, 589_824, 22_080), (51, 983_040, 36_864), (52, 2_073_600, 36_864), (60, 4_177_920, 139_264), (61, 8_355_840, 139_264)]
+        .into_iter()
+        .find(|&(_, most_a_second, most)| a_second <= most_a_second && blocks <= most)
+        .map_or(62, |(level, ..)| level)
+}
+
 /// The picture's bit rate, for a codec that takes one (Linux's x264 takes [`QUALITY`]).
 #[cfg_attr(ffmpeg, allow(dead_code))]
 pub(crate) fn bitrate(video: &Video) -> u32 {
@@ -61,6 +75,12 @@ pub(crate) trait Codecs {
     fn coded(&mut self) -> Result<Vec<Coded>, Error>;
     /// The frames are done: the rest of what they make, once they have.
     fn finish(self: Box<Self>) -> Result<Vec<Coded>, Error>;
+    /// Whether a frame would be taken without waiting.
+    #[cfg(web)]
+    fn has_room(&self) -> bool;
+    /// The frames are done: what [`Codecs::finish`] waits for, asked again and again instead. None: not yet.
+    #[cfg(web)]
+    fn poll_finish(&mut self) -> Result<Option<Vec<Coded>>, Error>;
     /// Stop, making no more.
     fn cancel(self: Box<Self>);
 }
@@ -105,4 +125,19 @@ pub(crate) enum Coded {
     Coding(usize, Sound),
     /// Sound track `track`'s next coded frame.
     Sound(usize, Vec<u8>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_larger_picture_takes_a_higher_level() {
+        let of = |width, height| level(&Video { width, height, frame_time: (4389, 262_144) });
+        assert_eq!(of(480, 320), 42);
+        assert_eq!(of(1920, 640), 42);
+        assert_eq!(of(2400, 1600), 51);
+        assert_eq!(of(4800, 1600), 52);
+        assert_eq!(of(5120, 3840), 61);
+    }
 }

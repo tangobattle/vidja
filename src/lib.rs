@@ -157,7 +157,9 @@ impl<W: Write> Encoder<W> {
     }
 
     /// Start the browser's codecs on a video written to `to`, on a thread `spawn` starts: they answer on an event
-    /// loop. The encoder itself waits for them, so it is used on a thread that may wait: a worker, never the page's.
+    /// loop. The encoder itself waits for them, so it is used on a thread that may wait, a worker; or on the page's,
+    /// through [`Encoder::has_room`] and [`Encoder::poll_finish`], which don't. There `spawn` may start the work on the
+    /// page's own event loop.
     #[cfg(web)]
     pub fn start(settings: Settings, to: W, spawn: Spawn) -> Result<Encoder<W>, Error> {
         let picture = checked(&settings)?;
@@ -178,6 +180,8 @@ impl<W: Write> Encoder<W> {
     /// The next frame: its picture as NV12 ([`nv12`]), and the sound each track plays with it. May wait while the
     /// codecs are behind. Gives back a buffer for a next frame's picture: this one's, or one the codecs are done with
     /// (an empty one where they have none yet).
+    ///
+    /// In a browser only a worker may wait; a page asks [`Encoder::has_room`] first.
     pub fn frame(&mut self, nv12: Vec<u8>, sound: &[&[[f32; 2]]]) -> Result<Vec<u8>, Error> {
         if nv12.len() != self.picture || sound.len() != self.given.len() {
             return Err(Error::Encoder(format!(
@@ -209,12 +213,38 @@ impl<W: Write> Encoder<W> {
         self.muxer.as_mut().expect("muxing till finished").set_chapters(chapters);
     }
 
+    /// Whether the next frame would be taken at once: what a page, which may not wait, asks before giving it one, its
+    /// event loop left to run in between (the codecs answer there).
+    #[cfg(web)]
+    pub fn has_room(&self) -> bool {
+        self.codecs.as_ref().is_some_and(|c| c.has_room())
+    }
+
+    /// [`Encoder::finish`] for a page, which may not wait: called again, its event loop left to run in between, till it
+    /// gives back the video.
+    #[cfg(web)]
+    pub fn poll_finish(&mut self) -> Result<Option<Made<W>>, Error> {
+        let Some(rest) = self.codecs.as_mut().expect("finished once").poll_finish()? else {
+            let made = self.codecs.as_mut().expect("finished once").coded()?;
+            self.muxed(made)?;
+            return Ok(None);
+        };
+        self.codecs = None;
+        self.muxed(rest)?;
+        self.made().map(Some)
+    }
+
     /// No more frames: the codecs' last, and the writer given back with every sample in it and the head the file
     /// starts with, which goes before them.
     pub fn finish(mut self) -> Result<Made<W>, Error> {
         let codecs = self.codecs.take().expect("finished once");
         let rest = codecs.finish()?;
         self.muxed(rest)?;
+        self.made()
+    }
+
+    /// The video, every sample muxed.
+    fn made(&mut self) -> Result<Made<W>, Error> {
         self.assembler.finish()?;
         let mut muxer = self.muxer.take().expect("finished once");
         // (Each sound track as long as it was given: its last frame's padding left out.)

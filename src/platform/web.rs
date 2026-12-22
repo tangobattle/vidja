@@ -24,6 +24,8 @@ use crate::codecs::{self, Audio, Codecs, Coded, H264, Sound, Video};
 use std::cell::RefCell;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use wasm_bindgen::prelude::*;
 
@@ -78,7 +80,12 @@ pub(crate) fn start(video: Video, audio: Option<Audio>, spawn: Spawn) -> Result<
 /// The browser coding a video.
 struct Encoder {
     frames: SyncSender<Msg>,
+    /// How many frames wait in the queue.
+    queued: Arc<AtomicUsize>,
     said: Receiver<Said>,
+    /// Whether it was told the frames are done, and what it made since.
+    finishing: bool,
+    last: Vec<Coded>,
 }
 
 impl Encoder {
@@ -89,9 +96,11 @@ impl Encoder {
         let spec = Spec { width: video.width, height: video.height, frame, timescale, tracks: audio.map_or(0, |a| a.tracks), bitrate: codecs::bitrate(&video) };
         let (frames, taken) = mpsc::sync_channel(QUEUE);
         let (tell, said) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let waiting = queued.clone();
         let work: Work = Box::new(move || {
             Box::pin(async move {
-                let ended = encode(spec, &taken, &tell).await;
+                let ended = encode(spec, &taken, &waiting, &tell).await;
                 let _ = tell.send(match ended {
                     Ok(()) => Said::Done,
                     Err(why) => Said::Failed(why),
@@ -99,7 +108,7 @@ impl Encoder {
             })
         });
         spawn("video", work).map_err(|e| Error::Encoder(format!("the codecs' thread: {e}")))?;
-        Ok(Encoder { frames, said })
+        Ok(Encoder { frames, queued, said, finishing: false, last: Vec::new() })
     }
 
     /// What the codecs' thread said since, without waiting (or, `until_done`, till it is done): what they made, or
@@ -126,7 +135,10 @@ impl Codecs for Encoder {
         let waited = web_time::Instant::now();
         loop {
             match self.frames.try_send(msg) {
-                Ok(()) => return Ok(Vec::new()),
+                Ok(()) => {
+                    self.queued.fetch_add(1, Ordering::Relaxed);
+                    return Ok(Vec::new());
+                }
                 // (The codecs are behind: this worker waits, as a worker may.)
                 Err(TrySendError::Full(back)) => {
                     msg = back;
@@ -148,6 +160,26 @@ impl Codecs for Encoder {
     fn finish(mut self: Box<Self>) -> Result<Vec<Coded>, Error> {
         let _ = self.frames.send(Msg::Finish);
         self.heard(true)
+    }
+
+    // (A place is kept for Finish.)
+    fn has_room(&self) -> bool {
+        self.queued.load(Ordering::Relaxed) as isize + 1 < QUEUE as isize
+    }
+
+    fn poll_finish(&mut self) -> Result<Option<Vec<Coded>>, Error> {
+        if !self.finishing {
+            self.finishing = self.frames.try_send(Msg::Finish).is_ok();
+        }
+        loop {
+            match self.said.try_recv() {
+                Ok(Said::Made(coded)) => self.last.push(coded),
+                Ok(Said::Done) => return Ok(Some(std::mem::take(&mut self.last))),
+                Ok(Said::Failed(why)) => return Err(Error::Encoder(why)),
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => return Err(Error::Encoder("the codecs stopped".into())),
+            }
+        }
     }
 
     fn cancel(self: Box<Self>) {
@@ -207,8 +239,18 @@ fn source_bytes(source: &JsValue) -> Vec<u8> {
     js_sys::Uint8Array::new_with_byte_offset_and_length(&get("buffer"), at("byteOffset"), at("byteLength")).to_vec()
 }
 
-/// Some time on this worker's event loop, `ms` milliseconds.
+/// Some time on this thread's event loop: `ms` milliseconds on a worker's; on a page's, its next turn, as its timers
+/// are held back to one a second while it is hidden.
 async fn sleep(ms: i32) {
+    if js_sys::global().is_instance_of::<web_sys::Window>() {
+        let Ok(channel) = web_sys::MessageChannel::new() else { return };
+        let turn = js_sys::Promise::new(&mut |kept, _| channel.port1().set_onmessage(Some(&kept)));
+        if channel.port2().post_message(&JsValue::NULL).is_ok() {
+            let _ = turn.await;
+        }
+        channel.port1().close();
+        return;
+    }
     let slept = js_sys::Promise::new(&mut |kept, _| {
         if let Ok(worker) = js_sys::global().dyn_into::<web_sys::WorkerGlobalScope>() {
             let _ = worker.set_timeout_with_callback_and_timeout_and_arguments_0(&kept, ms);
@@ -360,11 +402,11 @@ impl Session {
             })
             .into_js_value()
         };
-        // H.264 at level 4.2 (two pictures side by side at four times the frame, 60 a second): High, Main, else the
-        // constrained baseline every encoder has.
+        // H.264 at the level the picture needs: High, Main, else the constrained baseline every encoder has.
         let mut config = None;
-        for codec in ["avc1.64002A", "avc1.4D402A", "avc1.42E02A"] {
-            let c = web_sys::VideoEncoderConfig::new(codec, spec.height, spec.width);
+        let level = codecs::level(&Video { width: spec.width, height: spec.height, frame_time: (spec.frame, spec.timescale) });
+        for profile in ["6400", "4D40", "42E0"] {
+            let c = web_sys::VideoEncoderConfig::new(&format!("avc1.{profile}{level:02X}"), spec.height, spec.width);
             c.set_bitrate(spec.bitrate);
             c.set_framerate(1e6 / frame_us);
             c.set_latency_mode(web_sys::LatencyMode::Quality);
@@ -475,7 +517,7 @@ impl Session {
 
 /// The codecs' thread: every frame `taken` gives coded, what is made told on `tell` as it comes. Ended by the
 /// feeder's Finish (everything flushed), or by its letting go (canceled: nothing more is made).
-async fn encode(spec: Spec, taken: &Receiver<Msg>, tell: &mpsc::Sender<Said>) -> Result<(), String> {
+async fn encode(spec: Spec, taken: &Receiver<Msg>, queued: &AtomicUsize, tell: &mpsc::Sender<Said>) -> Result<(), String> {
     let frame_us = spec.frame as f64 * 1e6 / spec.timescale as f64;
     let mut session = Session::open(spec, frame_us).await.map_err(said)?;
     let (opus, priming) = (session.opus, session.audio_delay);
@@ -504,6 +546,7 @@ async fn encode(spec: Spec, taken: &Receiver<Msg>, tell: &mpsc::Sender<Said>) ->
     loop {
         match taken.try_recv() {
             Ok(Msg::Frame(nv12, sounds)) => {
+                queued.fetch_sub(1, Ordering::Relaxed);
                 if let Err(why) = session.frame(&nv12, &sounds) {
                     session.close();
                     return Err(said(why));
