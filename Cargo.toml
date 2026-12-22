@@ -1,0 +1,85 @@
+[package]
+name = "vidja"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Frames and sound made an MP4 by the platform's own codecs: VideoToolbox and AudioToolbox on macOS and iOS, Media Foundation on Windows, MediaCodec on Android, WebCodecs in a browser, ffmpeg on Linux"
+repository = "https://github.com/tangobattle/vidja"
+
+[dependencies]
+# The MP4's boxes (`mp4`, `assemble`).
+mp4-atom = "0.16"
+
+# The browser's codecs (`platform::web`): WebCodecs through wasm-bindgen, on a worker of its own (the platform's).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# (The browser's `performance.now()`: std's time panics there.)
+web-time = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+# WebCodecs (web-sys's unstable APIs: .cargo/config.toml).
+web-sys = { version = "0.3", features = [
+    "AudioData",
+    "AudioDataCopyToOptions",
+    "AudioDataInit",
+    "AudioDecoder",
+    "AudioDecoderConfig",
+    "AudioDecoderInit",
+    "AudioEncoder",
+    "AudioEncoderConfig",
+    "AudioEncoderInit",
+    "AudioEncoderSupport",
+    "AudioSampleFormat",
+    "CodecState",
+    "EncodedAudioChunk",
+    "EncodedAudioChunkMetadata",
+    "EncodedVideoChunk",
+    "LatencyMode",
+    "VideoColorPrimaries",
+    "VideoColorSpaceInit",
+    "VideoEncoder",
+    "VideoEncoderConfig",
+    "VideoEncoderEncodeOptions",
+    "VideoEncoderInit",
+    "VideoEncoderSupport",
+    "VideoFrame",
+    "VideoFrameBufferInit",
+    "VideoMatrixCoefficients",
+    "VideoPixelFormat",
+    "VideoTransferCharacteristics",
+    "WorkerGlobalScope",
+] }
+
+# macOS and iOS's codecs (`platform::apple`): VideoToolbox's H.264 and AudioToolbox's AAC, through objc2's bindings.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFArray", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "bitflags", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "bitflags", "AudioConverter", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+
+# Windows' codecs (`platform::windows`): Media Foundation's H.264 and AAC MFTs.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
+
+# Android's codecs (`platform::android`): MediaCodec's H.264 and AAC, through the NDK.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media"] }
+
+[build-dependencies]
+# The targets by name (build.rs: `apple`, `web`, `ffmpeg`).
+cfg_aliases = "0.2"
+
+[dev-dependencies]
+mp4-atom = "0.16"
+
+# (The tests make and compare whole videos: far slower without.)
+[profile.dev]
+opt-level = 2

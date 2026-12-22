@@ -1,0 +1,3 @@
+# WebCodecs in web-sys, for this crate's own builds (a program that uses it says so itself).
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg=web_sys_unstable_apis"]
