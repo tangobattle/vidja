@@ -19,10 +19,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - if: runner.os == 'macOS'
         run: brew install ffmpeg
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
       - run: cargo test
-      # (Decoded with ffmpeg, which the Windows machines don't have.)
-      - if: runner.os != 'Windows'
-        run: cargo test -- --ignored
+      # (Decoded with ffmpeg: not the platform's own decoders, which may
+      # make up for what its encoders do.)
+      - run: cargo test -- --ignored --nocapture
   check:
     strategy:
       fail-fast: false

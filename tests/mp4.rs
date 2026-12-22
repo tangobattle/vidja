@@ -98,8 +98,9 @@ fn the_platforms_codecs_make_the_mp4() {
         let heard = &moov.trak[1 + t];
         assert!(matches!(heard.mdia.minf.stbl.stsd.codecs[0], Codec::Mp4a(_)));
         assert_eq!(heard.mdia.hdlr.name, name);
+        // (How far in is the encoder's own; that it is right is `the_mp4_plays_as_given`'s.)
         let from = heard.edts.as_ref().and_then(|e| e.elst.as_ref()).and_then(|l| l.entries[0].media_time);
-        assert!(from.is_some_and(|p| (1..=4096).contains(&p)), "shown from {from:?}, not past the priming");
+        assert!(from.is_some_and(|p| p <= 4096), "shown from {from:?}");
         // (150 frames are 120,549 samples at 48 kHz: 118 AAC frames, and the priming's.)
         assert!((118..=123).contains(&samples(1 + t)), "{} AAC frames", samples(1 + t));
     }
@@ -143,8 +144,9 @@ fn the_mp4_plays_as_given() {
             .chunks_exact(8)
             .map(|s| f32::from_le_bytes(s[..4].try_into().unwrap()))
             .collect();
-        // (An edit's length is in the movie's milliseconds: to within one.)
-        assert!(heard.len().abs_diff(sound.len()) <= 48, "track {t}: {} samples decoded of {}", heard.len(), sound.len());
+        // (An edit's length is in the movie's milliseconds: to within one. An ffmpeg before 7 plays the last AAC
+        // frame to its end.)
+        assert!((sound.len() - 48..=sound.len() + 1024 + 48).contains(&heard.len()), "track {t}: {} samples decoded of {}", heard.len(), sound.len());
         let along = |lag: i64| -> f64 { (4000..sound.len() as i64 - 4000).map(|n| heard[(n + lag) as usize] as f64 * sound[n as usize][0] as f64).sum() };
         let best = (-2200..=2200).max_by(|&a, &b| along(a).total_cmp(&along(b))).unwrap();
         assert_eq!(best, 0, "track {t} is {best} samples off the sound given");

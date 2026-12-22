@@ -21,7 +21,7 @@ fn the_command_lines_are_as_stated() {
     );
 }
 
-/// The ffmpeg found: `$NETTAI_FFMPEG` as it is, else the one beside the
+/// The ffmpeg found: the one named as it is, else the one beside the
 /// program before the path's, else the path's; never one in a relative
 /// folder of the path; found nowhere, the place beside the program.
 #[test]
